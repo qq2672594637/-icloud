@@ -74,13 +74,40 @@ class RichHideMyEmail(HideMyEmail):
         self.console.log(f'[100%] "{email}" - Successfully reserved')
         return email
 
-    async def _generate(self, label: str, num: int) -> List[str]:
-        tasks = []
-        for _ in range(num):
-            task = asyncio.ensure_future(self._generate_one(label))
-            tasks.append(task)
+    async def _generate(
+        self, label: str, num: int, known_emails: set[str]
+    ) -> List[str]:
+        emails = []
+        attempts = 0
+        max_attempts = num * 3
 
-        return [email for email in await asyncio.gather(*tasks) if email is not None]
+        while len(emails) < num and attempts < max_attempts:
+            attempts += 1
+            email = await self._generate_one(label)
+            if email is None:
+                continue
+            if email in known_emails:
+                self.console.log(f'[bold yellow][WARN][/] "{email}" is a duplicate, skipping')
+                continue
+
+            known_emails.add(email)
+            emails.append(email)
+
+        if len(emails) < num:
+            self.console.log(
+                f"[bold yellow][WARN][/] Only generated {len(emails)} unique email(s) after {attempts} attempt(s)"
+            )
+
+        return emails
+
+    def _load_existing_emails(self) -> set[str]:
+        if self._no_output_file or not self._output_file or not os.path.exists(
+            self._output_file
+        ):
+            return set()
+
+        with open(self._output_file, "r") as f:
+            return {line.strip() for line in f if line.strip()}
 
     def _save_emails(self, emails: List[str]) -> None:
         if self._no_output_file or len(emails) == 0:
@@ -121,6 +148,7 @@ class RichHideMyEmail(HideMyEmail):
             remaining = count
             batch_number = 1
             batch_delay_seconds = batch_delay_minutes * 60
+            known_emails = self._load_existing_emails()
 
             while remaining > 0:
                 current_batch_size = min(remaining, batch_size)
@@ -129,7 +157,9 @@ class RichHideMyEmail(HideMyEmail):
                 )
 
                 with self.console.status("[bold green]Generating iCloud email(s)..."):
-                    batch = await self._generate(label, current_batch_size)
+                    batch = await self._generate(
+                        label, current_batch_size, known_emails
+                    )
 
                 remaining -= current_batch_size
                 emails += batch

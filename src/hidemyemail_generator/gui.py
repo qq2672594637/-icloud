@@ -32,11 +32,6 @@ def create_single_instance_mutex() -> Optional[int]:
     return mutex
 
 
-APP_MUTEX = create_single_instance_mutex()
-if sys.platform == "win32" and APP_MUTEX is None:
-    sys.exit(0)
-
-
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -112,6 +107,14 @@ def append_emails(output_file: Path, emails: list[str]) -> None:
         f.write(os.linesep.join(emails) + os.linesep)
 
 
+def load_existing_emails(output_file: Path, save_output: bool) -> set[str]:
+    if not save_output or not output_file.exists():
+        return set()
+
+    with output_file.open("r", encoding="utf-8") as f:
+        return {line.strip() for line in f if line.strip()}
+
+
 def format_timestamp(milliseconds: int) -> str:
     return str(datetime.datetime.fromtimestamp(milliseconds / 1000))
 
@@ -138,7 +141,6 @@ async def generate_one_email(
         post("log", f"{email} 保留失败：{response_error(reserve_response)}")
         return None
 
-    post("generated_email", email)
     post("log", f"{email} 已保留")
     return email
 
@@ -172,6 +174,7 @@ async def run_generate_job(
     generated_total = 0
     remaining = options.count
     batch_number = 1
+    known_emails = load_existing_emails(options.output_file, options.save_output)
 
     async with HideMyEmail(cookies=cookies) as client:
         post(
@@ -187,13 +190,31 @@ async def run_generate_job(
             )
             post("log", f"第 {batch_number} 批开始：{current_batch_size} 个")
 
-            tasks = [
-                asyncio.create_task(generate_one_email(client, options.label, post))
-                for _ in range(current_batch_size)
-            ]
-            batch = [
-                email for email in await asyncio.gather(*tasks) if email is not None
-            ]
+            batch = []
+            attempts = 0
+            max_attempts = current_batch_size * 3
+            while (
+                len(batch) < current_batch_size
+                and attempts < max_attempts
+                and not stop_event.is_set()
+            ):
+                attempts += 1
+                email = await generate_one_email(client, options.label, post)
+                if email is None:
+                    continue
+                if email in known_emails:
+                    post("log", f"{email} 重复，已跳过")
+                    continue
+
+                known_emails.add(email)
+                batch.append(email)
+                post("generated_email", email)
+
+            if len(batch) < current_batch_size:
+                post(
+                    "log",
+                    f"第 {batch_number} 批只生成了 {len(batch)} 个唯一邮箱，尝试次数 {attempts}",
+                )
 
             remaining -= current_batch_size
             generated_total += len(batch)
@@ -760,11 +781,15 @@ def close_mutex(mutex: Optional[int]) -> None:
 
 
 def main() -> None:
+    mutex = create_single_instance_mutex()
+    if sys.platform == "win32" and mutex is None:
+        return
+
     app = HideMyEmailApp()
     try:
         app.mainloop()
     finally:
-        close_mutex(APP_MUTEX)
+        close_mutex(mutex)
 
 
 if __name__ == "__main__":
