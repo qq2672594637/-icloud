@@ -5,5 +5,8 @@ build/
 dist/
 emails.txt
 cookie.txt
+cookies.txt
+icloud_cookies.txt
+.hidemyemail_gui.lock
 **/.DS_Store
 *.spec

@@ -1,1 +1,1 @@
-from .main import HideMyEmail
+from .main import HideMyEmail as HideMyEmail

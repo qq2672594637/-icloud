@@ -19,6 +19,7 @@ license = { text = "MIT" }
 
 [project.scripts]
 hidemyemail = "hidemyemail_generator.main:cli"
+hidemyemail-gui = "hidemyemail_generator.gui:main"
 
 [build-system]
 requires = ["hatchling"]
